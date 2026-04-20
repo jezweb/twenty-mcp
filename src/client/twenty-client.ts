@@ -18,15 +18,47 @@ import {
 export class TwentyClient {
   private client: GraphQLClient;
   private baseUrl: string;
+  private webUrl: string;
 
   constructor(config: TwentyConfig) {
     this.baseUrl = config.baseUrl || 'https://api.twenty.com';
+    this.webUrl = TwentyClient.resolveWebUrl(config.webUrl, this.baseUrl);
     this.client = new GraphQLClient(`${this.baseUrl}/graphql`, {
       headers: {
         'Authorization': `Bearer ${config.apiKey}`,
         'Content-Type': 'application/json',
       },
     });
+  }
+
+  // Resolve the Twenty UI host. Explicit config wins; otherwise derive
+  // from the API baseUrl (api.twenty.com → app.twenty.com; self-hosted
+  // setups fall through to using the API host as-is).
+  private static resolveWebUrl(webUrl: string | undefined, baseUrl: string): string {
+    if (webUrl) return webUrl.replace(/\/+$/, '');
+
+    try {
+      const u = new URL(baseUrl);
+      if (u.hostname.startsWith('api.')) {
+        u.hostname = 'app.' + u.hostname.slice(4);
+      }
+      u.pathname = '';
+      u.search = '';
+      u.hash = '';
+      return u.toString().replace(/\/+$/, '');
+    } catch {
+      return 'https://app.twenty.com';
+    }
+  }
+
+  getWebUrl(): string {
+    return this.webUrl;
+  }
+
+  // Build a Twenty UI URL for a record. `nameSingular` is Twenty's object
+  // name (e.g. 'company', 'person', 'opportunity', 'task', 'note').
+  getRecordUrl(nameSingular: string, id: string): string {
+    return `${this.webUrl}/object/${nameSingular}/${id}`;
   }
 
   async createPerson(person: Person): Promise<Person> {
@@ -353,12 +385,21 @@ export class TwentyClient {
   }
 
   async createTask(task: Task): Promise<Task> {
+    // Twenty renamed the plain-text `body` field to rich-text `bodyV2` on
+    // Task/Note input types. Translate callers' `body: string` into the
+    // expected RichTextCreateInput shape.
+    const { body, ...rest } = task;
+    const data: Record<string, unknown> = { ...rest };
+    if (body !== undefined) {
+      data.bodyV2 = { markdown: body };
+    }
+
     const mutation = `
       mutation CreateTask($data: TaskCreateInput!) {
         createTask(data: $data) {
           id
           title
-          body
+          bodyV2 { markdown }
           dueAt
           status
           assigneeId
@@ -366,8 +407,11 @@ export class TwentyClient {
       }
     `;
 
-    const result = await this.client.request(mutation, { data: task }) as { createTask: Task };
-    return result.createTask;
+    const result = await this.client.request(mutation, { data }) as {
+      createTask: Task & { bodyV2?: { markdown?: string } };
+    };
+    const { bodyV2, ...created } = result.createTask;
+    return { ...created, body: bodyV2?.markdown };
   }
 
   async getTasks(options: SearchOptions = {}): Promise<Task[]> {
@@ -392,19 +436,114 @@ export class TwentyClient {
   }
 
   async createNote(note: Note): Promise<Note> {
+    // Twenty's NoteCreateInput uses bodyV2 (RichTextCreateInput), not body.
+    const { body, ...rest } = note;
+    const data: Record<string, unknown> = { ...rest };
+    if (body !== undefined) {
+      data.bodyV2 = { markdown: body };
+    }
+
     const mutation = `
       mutation CreateNote($data: NoteCreateInput!) {
         createNote(data: $data) {
           id
           title
-          body
-          authorId
+          bodyV2 { markdown }
         }
       }
     `;
 
-    const result = await this.client.request(mutation, { data: note }) as { createNote: Note };
-    return result.createNote;
+    const result = await this.client.request(mutation, { data }) as {
+      createNote: Note & { bodyV2?: { markdown?: string }; authorId?: string };
+    };
+    const { bodyV2, ...created } = result.createNote;
+    return { ...created, body: bodyV2?.markdown ?? '' };
+  }
+
+  async searchNotes(query: string, options: SearchOptions = {}): Promise<Note[]> {
+    const searchQuery = `
+      query SearchNotes($filter: NoteFilterInput, $first: Int) {
+        notes(filter: $filter, first: $first, orderBy: { createdAt: DescNullsLast }) {
+          edges {
+            node {
+              id
+              title
+              bodyV2 { markdown }
+              createdAt
+              updatedAt
+            }
+          }
+        }
+      }
+    `;
+
+    const filter = {
+      title: { ilike: `%${query}%` },
+    };
+
+    const result = await this.client.request(searchQuery, {
+      filter,
+      first: options.limit || 20,
+    }) as { notes: { edges: { node: Note & { bodyV2?: { markdown?: string } } }[] } };
+
+    return result.notes.edges.map(edge => {
+      const { bodyV2, ...rest } = edge.node;
+      return { ...rest, body: bodyV2?.markdown ?? '' };
+    });
+  }
+
+  async getNote(id: string): Promise<Note | null> {
+    const query = `
+      query GetNote($filter: NoteFilterInput) {
+        notes(filter: $filter, first: 1) {
+          edges {
+            node {
+              id
+              title
+              bodyV2 { markdown }
+              createdAt
+              updatedAt
+            }
+          }
+        }
+      }
+    `;
+
+    const result = await this.client.request(query, {
+      filter: { id: { eq: id } },
+    }) as { notes: { edges: { node: Note & { bodyV2?: { markdown?: string } } }[] } };
+
+    const edge = result.notes.edges[0];
+    if (!edge) return null;
+    const { bodyV2, ...rest } = edge.node;
+    return { ...rest, body: bodyV2?.markdown ?? '' };
+  }
+
+  async listNotes(options: SearchOptions = {}): Promise<Note[]> {
+    const query = `
+      query ListNotes($first: Int) {
+        notes(first: $first, orderBy: { createdAt: DescNullsLast }) {
+          edges {
+            node {
+              id
+              title
+              bodyV2 { markdown }
+              createdAt
+              updatedAt
+            }
+          }
+        }
+      }
+    `;
+
+    const result = await this.client.request(query, {
+      first: options.limit || 20,
+    }) as { notes: { edges: { node: Note & { bodyV2?: { markdown?: string } } }[] } };
+
+    return result.notes.edges.map(edge => {
+      const { bodyV2, ...rest } = edge.node;
+      return { ...rest, body: bodyV2?.markdown ?? '' };
+    });
   }
 
   async createOpportunity(opportunity: CreateOpportunityInput): Promise<Opportunity> {
@@ -485,9 +624,10 @@ export class TwentyClient {
   }
 
   async searchOpportunities(input: SearchOpportunitiesInput): Promise<Opportunity[]> {
+    // Twenty's opportunities query accepts offset (not skip).
     const query = `
-      query SearchOpportunities($filter: OpportunityFilterInput, $first: Int, $skip: Int) {
-        opportunities(filter: $filter, first: $first, skip: $skip) {
+      query SearchOpportunities($filter: OpportunityFilterInput, $first: Int, $offset: Int) {
+        opportunities(filter: $filter, first: $first, offset: $offset) {
           edges {
             node {
               id
@@ -537,7 +677,7 @@ export class TwentyClient {
     const result = await this.client.request(query, {
       filter: Object.keys(filters).length > 0 ? filters : undefined,
       first: input.limit || 20,
-      skip: input.offset || 0,
+      offset: input.offset || 0,
     }) as { opportunities: { edges: { node: Opportunity }[] } };
 
     return result.opportunities.edges.map(edge => edge.node);

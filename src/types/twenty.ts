@@ -1,6 +1,7 @@
 export interface TwentyConfig {
   apiKey: string;
   baseUrl?: string;
+  webUrl?: string;
 }
 
 export interface FullName {
@@ -79,6 +80,8 @@ export interface Note {
   title?: string;
   body: string;
   authorId?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface SearchOptions {
