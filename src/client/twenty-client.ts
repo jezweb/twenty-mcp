@@ -486,8 +486,8 @@ export class TwentyClient {
 
   async searchOpportunities(input: SearchOpportunitiesInput): Promise<Opportunity[]> {
     const query = `
-      query SearchOpportunities($filter: OpportunityFilterInput, $first: Int, $skip: Int) {
-        opportunities(filter: $filter, first: $first, skip: $skip) {
+      query SearchOpportunities($filter: OpportunityFilterInput, $first: Int, $after: String) {
+        opportunities(filter: $filter, first: $first, after: $after) {
           edges {
             node {
               id
@@ -534,10 +534,13 @@ export class TwentyClient {
       if (input.maxAmount) filters.amount.amountMicros.lte = input.maxAmount * 1000000;
     }
 
+    // Twenty uses cursor-based pagination (first/after); the `skip` argument was
+    // removed and now raises "Argument not allowed: skip" (Twenty 2.x), breaking
+    // every search. Mirror searchCompanies / searchPeople which pass only `first`.
+    // `input.offset` is therefore ignored (kept on the input type for compatibility).
     const result = await this.client.request(query, {
       filter: Object.keys(filters).length > 0 ? filters : undefined,
       first: input.limit || 20,
-      skip: input.offset || 0,
     }) as { opportunities: { edges: { node: Opportunity }[] } };
 
     return result.opportunities.edges.map(edge => edge.node);

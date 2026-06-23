@@ -169,7 +169,7 @@ Contact ID: ${opportunity.pointOfContactId || 'None'}`
       endDate: z.string().optional().describe('End date for close date range (ISO 8601)'),
       companyId: z.string().optional().describe('Filter by company ID'),
       limit: z.number().default(20).describe('Maximum number of results'),
-      offset: z.number().default(0).describe('Number of results to skip')
+      offset: z.number().default(0).describe('(Ignored) Twenty uses cursor-based pagination; kept for backward compatibility')
     },
     async (input) => {
       try {
