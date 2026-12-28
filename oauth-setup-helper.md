@@ -7,10 +7,10 @@ When running `npm run setup:oauth`, here are the recommended responses:
 1. **Enable OAuth authentication?** → `y` (yes)
    - This adds login functionality to your server
 
-2. **Clerk Publishable Key** → `pk_test_b3V0Z29pbmctbW9zcXVpdG8tMjEuY2xlcmsuYWNjb3VudHMuZGV2JA`
+2. **Clerk Publishable Key** → `pk_test_your_publishable_key`
    - This is your public key that identifies your app
 
-3. **Clerk Secret Key** → `sk_test_nouhKDGdzGjd3wMdV1Rt5Cxj1TwuZ8CiJjq9SGreIy`
+3. **Clerk Secret Key** → `sk_test_your_secret_key`
    - This is your private key for server-side authentication
 
 4. **Require authentication for all requests?** → Press Enter (NO)
